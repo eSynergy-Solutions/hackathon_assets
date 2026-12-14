@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ready, Steady, Go</title>
+<style>
+  body { margin: 0; background: #002f3c; color: #fff; font-family: "Open Sans", Arial, sans-serif; font-size: 1.5rem; line-height: 1.5; }
+  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.5rem; text-align: center; }
+  h1 { font-size: 2.2rem; font-weight: 600; margin: 0 0 1rem; }
+  #step { font-size: 2.4rem; font-weight: 600; min-height: 7rem; margin: 0 0 2rem; }
+  button { font: inherit; font-weight: 700; width: 100%; border-radius: 8px; cursor: pointer; }
+  #next { font-size: 2rem; padding: 1.6rem 1rem; border: 0; background: #00ff76; color: #002f3c; }
+  #again { font-size: 1.5rem; padding: 1rem; margin-top: 1rem; background: transparent; color: #fff; border: 3px solid #fff; }
+  button:focus-visible, input:focus-visible { outline: 4px solid #fff; outline-offset: 4px; }
+  .small { font-size: 1rem; color: #c0f1ec; margin: 1.5rem 0 0; }
+  label { display: inline-flex; gap: .8rem; align-items: center; margin-top: 2rem; font-size: 1.2rem; }
+  input[type="checkbox"] { width: 1.6rem; height: 1.6rem; }
+  @media (forced-colors: active) { #next, #again { border: 3px solid ButtonText; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ready, Steady, Go</h1>
+  <p id="step">Press the button to start your morning list.</p>
+  <button id="next" type="button">Start</button>
+  <button id="again" type="button" hidden>Say it again</button>
+  <p id="voiceinfo" class="small"></p>
+  <div>
+    <label><input id="voice" type="checkbox" checked> App voice (turn off if you use a screen reader)</label>
+  </div>
+</main>
+<script>
+  // Made-up steps. No real names or personal details.
+  var steps = [
+    "Get dressed.",
+    "Eat your breakfast.",
+    "Brush your teeth.",
+    "Pack your school bag.",
+    "Put on your shoes and coat.",
+    "Pick up your cane and your water bottle."
+  ];
+  var position = -1; // -1 means not started
+  var lastSaid = "";
+  var stepText = document.getElementById("step");
+  var nextButton = document.getElementById("next");
+  var againButton = document.getElementById("again");
+  var voiceBox = document.getElementById("voice");
+  var voiceInfo = document.getElementById("voiceinfo");
+
+  // The voice comes from our local voice server (Kokoro, voice bf_alice).
+  // If the server cannot be reached, the page uses the system voice instead.
+  var VOICE_URL = "http://127.0.0.1:8880/v1/audio/speech";
+  var VOICE = "bf_alice";
+  var audioCache = {};   // spoken text -> sound, so repeats are instant
+  var player = null;
+  var latest = 0;        // only the most recent request may speak
+
+  function fetchSound(text) {
+    if (audioCache[text]) return Promise.resolve(audioCache[text]);
+    return fetch(VOICE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "kokoro", input: text, voice: VOICE, response_format: "mp3" }),
+      signal: AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined
+    }).then(function (r) {
+      if (!r.ok) throw new Error("voice server " + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      audioCache[text] = URL.createObjectURL(blob);
+      return audioCache[text];
+    });
+  }
+
+  function stopSpeaking() {
+    latest = latest + 1;
+    if (player) { player.pause(); player = null; }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }
+
+  function speak(text) {
+    stopSpeaking();
+    var mine = latest;
+    fetchSound(text).then(function (url) {
+      if (mine !== latest) return;
+      player = new Audio(url);
+      voiceInfo.textContent = "Voice: " + VOICE + " (voice server)";
+      return player.play();
+    }).catch(function () {
+      if (mine !== latest) return;
+      voiceInfo.textContent = "Voice: the system voice (voice server not found)";
+      if ("speechSynthesis" in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    });
+  }
+
+  // Decision 5: only one voice at a time. With the app voice on, the app speaks.
+  // With it off, the text is announced by the person's own screen reader.
+  function setVoiceMode() {
+    stepText.setAttribute("aria-live", voiceBox.checked ? "off" : "assertive");
+    if (!voiceBox.checked) { stopSpeaking(); voiceInfo.textContent = ""; }
+  }
+
+  function say(text) {
+    lastSaid = text;
+    // Clear first, so a screen reader announces the text even when it is repeated.
+    stepText.textContent = "";
+    setTimeout(function () { stepText.textContent = text; }, 50);
+    if (voiceBox.checked) speak(text);
+  }
+
+  nextButton.addEventListener("click", function () {
+    position = position + 1;
+    if (position < steps.length) {
+      say("Step " + (position + 1) + " of " + steps.length + ". " + steps[position]);
+      nextButton.textContent = "Done, next step";
+      againButton.hidden = false;
+    } else {
+      say("Well done. You are ready to go.");
+      nextButton.textContent = "Start again";
+      againButton.hidden = true;
+      position = -1;
+    }
+  });
+
+  againButton.addEventListener("click", function () { say(lastSaid); });
+  voiceBox.addEventListener("change", setVoiceMode);
+  setVoiceMode();
+</script>
+</body>
+</html>
